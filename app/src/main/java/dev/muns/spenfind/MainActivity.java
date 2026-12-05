@@ -45,16 +45,16 @@ public class MainActivity extends Activity implements SensorEventListener {
  p.setAlpha(255);if(isTarget||a.equals(selected)){p.setColor(isTarget?0xff38e8ff:0xffffffff);p.setStyle(android.graphics.Paint.Style.STROKE);p.setStrokeWidth(dp(2));c.drawCircle(x,y,d+dp(4),p);p.setStyle(android.graphics.Paint.Style.FILL);}
  p.setColor(0xffffffff);p.setTextSize(dp(10));p.setTextAlign(android.graphics.Paint.Align.CENTER);c.drawText(isTarget?"S PEN":a.substring(Math.max(0,a.length()-5)),x,y+dp(19),p);hits.put(a,new float[]{x,y});
  }p.setTextAlign(android.graphics.Paint.Align.CENTER);p.setTextSize(dp(11));p.setColor(0xffb9c6df);c.drawText("RSSI 강도 · 방향/거리 미측정",cx,ht-dp(6),p);}
- @Override public boolean onTouchEvent(MotionEvent e){if(e.getAction()==MotionEvent.ACTION_DOWN)return true;if(e.getAction()==MotionEvent.ACTION_UP){String best=null;float bd=dp(28);for(Map.Entry<String,float[]> en:hits.entrySet()){float[] xy=en.getValue();float d=(float)Math.hypot(e.getX()-xy[0],e.getY()-xy[1]);if(d<bd){bd=d;best=en.getKey();}}if(best!=null){select(best);invalidate();}performClick();return true;}return true;}
+ @Override public boolean onTouchEvent(MotionEvent e){if(e.getAction()==MotionEvent.ACTION_DOWN)return true;if(e.getAction()==MotionEvent.ACTION_UP){String best=null;float bd=dp(28);for(Map.Entry<String,float[]> en:hits.entrySet()){float[] xy=en.getValue();float d=(float)Math.hypot(e.getX()-xy[0],e.getY()-xy[1]);if(d<bd){bd=d;best=en.getKey();}}if(best!=null){select(best);refresh();invalidate();}performClick();return true;}return true;}
  @Override public boolean performClick(){super.performClick();return true;}
  }
  boolean isTarget(String a){return !target.isEmpty()&&target.equalsIgnoreCase(a);}
  void targetSample(String a,int value,String source){if(!isTarget(a))return;targetSignalAt=SystemClock.elapsedRealtime();targetRssi=value;targetSource=source;if(!targetFound){targetFound=true;write("target_found",a,value,source);if(sound&&tone!=null)tone.startTone(ToneGenerator.TONE_PROP_ACK,250);if(vibrate&&vibrator!=null&&vibrator.hasVibrator())vibrator.vibrate(VibrationEffect.createOneShot(250,VibrationEffect.DEFAULT_AMPLITUDE));} }
- void saveTarget(){String a=targetInput.getText().toString().trim().toUpperCase(Locale.US);if(!BluetoothAdapter.checkBluetoothAddress(a)){targetInput.setError("MAC 주소 형식: AA:BB:CC:DD:EE:FF");return;}stopTarget();target=a;targetSignalAt=0;targetRssi=-127;targetSource="";targetFound=false;targetAttempt=0;targetFailures=0;targetSuccesses=0;getPreferences(0).edit().putString("targetMac",target).apply();targetState="등록됨";selected=target;lastListRefresh=0;write("target_registered",target,0,"");}
+ void saveTarget(){String a=targetInput.getText().toString().trim().toUpperCase(Locale.US);if(!BluetoothAdapter.checkBluetoothAddress(a)){targetInput.setError("MAC 주소 형식: AA:BB:CC:DD:EE:FF");return;}stopTarget();target=a;targetSignalAt=0;targetRssi=-127;targetSource="";targetFound=false;targetAttempt=0;targetFailures=0;targetSuccesses=0;getPreferences(0).edit().putString("targetMac",target).apply();targetState="등록됨";select(target);lastListRefresh=0;write("target_registered",target,0,"");}
  void stopTarget(){retryTarget=false;retryAt=0;h.removeCallbacks(retryJob);closeTarget();targetState="중지";}
  void closeTarget(){h.removeCallbacks(targetPoll);BluetoothGatt g=targetGatt;targetGatt=null;targetConnected=false;rssiPending=false;if(g!=null){try{g.disconnect();}catch(Exception ignored){}try{g.close();}catch(Exception ignored){}}}
  void scheduleRetry(){h.removeCallbacks(retryJob);if(active&&retryTarget){retryAt=SystemClock.elapsedRealtime()+10000;h.postDelayed(retryJob,10000);}else retryAt=0;}
- void startTarget(){if(target.isEmpty()){targetInput.setError("주소를 먼저 등록하세요");return;}selected=target;if(!allowed()){request();return;}new AlertDialog.Builder(this).setTitle("등록 S펜 직접 연결").setMessage("본인 S펜에만 일시 연결하고 RSSI를 읽습니다. 시스템 에어 액션 연결과 충돌할 수 있습니다. 페어링 변경은 하지 않습니다.").setNegativeButton("취소",null).setPositiveButton("시작",(d,w)->{closeGatt();retryTarget=true;targetAttempt=0;targetFailures=0;targetSuccesses=0;connectTarget();}).show();}
+ void startTarget(){if(target.isEmpty()){targetInput.setError("주소를 먼저 등록하세요");return;}select(target);if(!allowed()){request();return;}new AlertDialog.Builder(this).setTitle("등록 S펜 직접 연결").setMessage("본인 S펜에만 일시 연결하고 RSSI를 읽습니다. 시스템 에어 액션 연결과 충돌할 수 있습니다. 페어링 변경은 하지 않습니다.").setNegativeButton("취소",null).setPositiveButton("시작",(d,w)->{closeGatt();retryTarget=true;targetAttempt=0;targetFailures=0;targetSuccesses=0;connectTarget();}).show();}
  void connectTarget(){if(!active||!allowed()||target.isEmpty()||targetGatt!=null)return;try{if(adapter==null||!adapter.isEnabled()){targetState="블루투스 꺼짐";scheduleRetry();return;}adapter.cancelDiscovery();retryAt=0;connectAt=SystemClock.elapsedRealtime();targetAttempt++;targetState="직접 연결 시도 "+targetAttempt;write("target_connect",target,0,targetState);BluetoothGatt g=adapter.getRemoteDevice(target).connectGatt(this,false,targetCallback,BluetoothDevice.TRANSPORT_LE);targetGatt=g;if(g==null){targetState="연결 객체 없음";targetFailures++;scheduleRetry();return;}h.postDelayed(()->{if(targetGatt==g&&!targetConnected){targetState="연결 시간 초과";targetFailures++;write("target_connect_error",target,0,targetState);closeTarget();scheduleRetry();}},15000);}catch(Exception e){targetState="연결 오류: "+e.getMessage();targetFailures++;write("target_connect_error",target,0,targetState);closeTarget();scheduleRetry();}}
  final BluetoothGattCallback targetCallback=new BluetoothGattCallback(){
  @Override public void onConnectionStateChange(BluetoothGatt g,int code,int state){h.post(()->{if(g!=targetGatt)return;if(code==BluetoothGatt.GATT_SUCCESS&&state==BluetoothProfile.STATE_CONNECTED){targetConnected=true;targetSuccesses++;targetState="GATT 연결됨 · RSSI 대기";write("target_connected",target,0,"");h.removeCallbacks(targetPoll);h.post(targetPoll);}else{targetState="연결 종료 / 코드 "+code;targetFailures++;write("target_connect_error",target,code,"state="+state);closeTarget();scheduleRetry();}});}
@@ -76,7 +76,7 @@ public class MainActivity extends Activity implements SensorEventListener {
  }}
 
  BluetoothGatt activeGatt; final ArrayDeque<BluetoothGattCharacteristic> reads=new ArrayDeque<>();
- TextView detailView; long lastListRefresh=0;
+ TextView detailView,radarInfo; long lastListRefresh=0;
  final BroadcastReceiver discoveryReceiver=new BroadcastReceiver(){public void onReceive(Context c,Intent i){
  String action=i.getAction();
  if(BluetoothAdapter.ACTION_DISCOVERY_FINISHED.equals(action)){status.setText("일반 블루투스 검색 완료");return;}
@@ -103,17 +103,21 @@ public class MainActivity extends Activity implements SensorEventListener {
  add(root,"S펜 MAC 주소 집중 탐색",20);targetInput=new EditText(this);targetInput.setSingleLine(true);targetInput.setHint("AA:BB:CC:DD:EE:FF");targetInput.setText(target);root.addView(targetInput);
  button(root,"MAC 주소 등록 / 저장",()->saveTarget());
  targetStatus=add(root,"등록 S펜: 대기",16);
- button(root,"등록 S펜 BLE 검색",()->{if(target.isEmpty()){targetInput.setError("주소를 먼저 등록하세요");return;}selected=target;targetOnly=true;targetFilter.setChecked(true);startScan();});
+ button(root,"등록 S펜 BLE 검색",()->{if(target.isEmpty()){targetInput.setError("주소를 먼저 등록하세요");return;}select(target);targetOnly=true;targetFilter.setChecked(true);startScan();});
  button(root,"등록 S펜 직접 연결 / RSSI 반복 측정",()->startTarget());button(root,"직접 연결 및 재시도 중지",()->stopTarget());
  targetFilter=new CheckBox(this);targetFilter.setText("등록 주소만 표시");targetFilter.setOnCheckedChangeListener((v,checked)->{targetOnly=checked;lastListRefresh=0;});root.addView(targetFilter);
  radar=new Radar();root.addView(radar,new LinearLayout.LayoutParams(-1,(int)(340*getResources().getDisplayMetrics().density)));
  add(root,"원: 삼성 / 삼각형: 기타 업체 / 사각형: 미확인 / 청색 테두리: 등록 주소. 색상과 반경은 신호 강도이며 방향이나 거리가 아닙니다.",13);
+ add(root,"레이더 선택 장치",20);
+ chosen=add(root,"선택 장치 없음",18);
+ radarInfo=add(root,"레이더 또는 목록에서 장치를 선택하세요.",14);
+ statsView=add(root,"선택 장치 RSSI 통계",16);graph=new RssiGraph();root.addView(graph,new LinearLayout.LayoutParams(-1,220));
+ button(root,"선택 장치 이름 / 제조사 직접 조회 (GATT)",()->querySelected());
+ button(root,"선택 장치 제외",()->{if(selected!=null&&!isTarget(selected)){excluded.add(selected);saveExcluded();selected=null;chosen.setText("장치 제외됨");}});
+ detailView=add(root,"장치 정보: 선택 후 조회",14);
  button(root,"BLE 검색 시작 / 재검색",()->startScan());button(root,"BLE 검색 중지",()->stopScan());
  button(root,"기존 연결 / 페어링 장치 조회",()->showPaired());paired=add(root,"",14);
  button(root,"일반 블루투스 검색 (이어폰 방식)",()->classicScan());
- chosen=add(root,"선택 장치 없음",18);
- button(root,"선택 장치 이름 / 제조사 직접 조회 (GATT)",()->querySelected());
- button(root,"선택 장치 제외",()->{if(selected!=null&&!isTarget(selected)){excluded.add(selected);saveExcluded();selected=null;chosen.setText("장치 제외됨");}});
  button(root,"제외 목록 초기화",()->{excluded.clear();saveExcluded();});
  check(root,"이름이 없는 장치만 표시",c->unknownOnly=c);
  check(root,"삼성전자 제조사 ID 장치만 표시 (S펜 확정 아님)",c->samsungOnly=c);
@@ -124,8 +128,6 @@ public class MainActivity extends Activity implements SensorEventListener {
  check(root,"이름으로 확인된 가전·이어폰 등 숨기기",c->hideKnown=c);
  check(root,"동일 광고 원문을 그룹으로 표시",c->groupAds=c);
  button(root,"S펜 후보 탐색 모드",()->{unknownOnly=true;samsungOnly=false;hideKnown=true;connectableOnly=false;groupAds=true;lastListRefresh=0;status.setText("후보 모드: 미확인 장치 중심 (S펜 판정 아님)");syncFilters();});
- statsView=add(root,"선택 장치 RSSI 통계",16);graph=new RssiGraph();root.addView(graph,new LinearLayout.LayoutParams(-1,220));
- detailView=add(root,"장치 정보: 선택 후 조회",14);
  devices=add(root,"검색된 장치를 눌러 선택",14);
  rows=new LinearLayout(this);rows.setOrientation(1);root.addView(rows);
  magnetic=add(root,"자기장 센서 대기",20);button(root,"현재 위치 기준값 보정",()->{baseline=field;delta=0;write("baseline","",field,"");});
@@ -196,12 +198,13 @@ public class MainActivity extends Activity implements SensorEventListener {
  if(targetFresh||scanFresh){double v=smooth.getOrDefault(selected,(double)(targetFresh?targetRssi:r.getRssi()));chosen.setText("선택: "+(isTarget(selected)?"등록 S펜":name(r))+" / "+Math.round(v)+" dBm (평활) · "+trend(selected));strength=Math.max(0,Math.min(100,(int)((v+100)*2)));}else chosen.setText("선택: "+selected+" / "+signalStatus(selected,now));}
  if(targetStatus!=null){String signal=target.isEmpty()?"주소 등록 필요":signalStatus(target,now);String phase=retryAt>0&&retryTarget?"재시도 대기 "+Math.max(0,(retryAt-now+999)/1000)+"초 · "+targetState:targetGatt!=null&&!targetConnected?"연결 요청 "+Math.min(15,(now-connectAt)/1000)+"/15초":targetState;targetStatus.setText("등록 주소: "+(target.isEmpty()?"없음":target)+"\nBLE: "+scanState+" · "+seen.size()+"개 주소\n직접 연결: "+phase+"\n시도 "+targetAttempt+" / 연결 성공 "+targetSuccesses+" / 오류 "+targetFailures+"\n"+signal+(targetSignalAt>0?" · "+targetSource:""));}
  if(scanning||retryTarget)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+ if(radarInfo!=null){if(selected==null){radarInfo.setText("레이더 또는 목록에서 장치를 선택하세요.");detailView.setText("장치 정보: 선택 후 조회");}else{ScanResult sr=seen.get(selected);String label=isTarget(selected)?"등록 S펜":sr==null?resolved.getOrDefault(selected,classicNames.getOrDefault(selected,"이름 미확인")):name(sr);radarInfo.setText(label+"\nMAC: "+selected+"\n"+(sr==null?"광고 정보 없음":identity(sr))+"\n"+signalStatus(selected,now)+(gattManufacturers.containsKey(selected)?"\nGATT 제조사: "+gattManufacturers.get(selected):""));}}
  if(radar!=null)radar.invalidate();
  long[] st=stats.get(selected);statsView.setText(st==null?(selected==null?"장치를 선택하세요":signalStatus(selected,now)):String.format(Locale.US,"RSSI 평균 %.1f dBm / 최대 %d dBm / %d회 (이번 검색)",(double)st[1]/st[0],st[2],st[0]));graph.invalidate();
  if(!Float.isNaN(field)){magnetic.setText(String.format(Locale.US,"자기장 %.2f µT\n기준 대비 %+.2f µT",field,delta));if(selected==null&&!targetOnly)strength=(int)Math.min(100,Math.abs(delta)*5);}
  if(!targetOnly&&now-hoverAt<600)strength=100;if(strength>8)feedback(strength);}
  void saveExcluded(){getPreferences(0).edit().putStringSet("excluded",new HashSet<>(excluded)).apply();}
- void select(String a){selected=a;ScanResult r=seen.get(a);chosen.setText("선택: "+(r==null?classicNames.getOrDefault(a,a):name(r)));detailView.setText((r==null?"일반 블루투스":identity(r)+"\n"+advertisement(r))+"\n"+details.getOrDefault(a,"")+"\n"+gattStatus.getOrDefault(a,""));}
+ void select(String a){selected=a;ScanResult r=seen.get(a);chosen.setText("선택: "+(r==null?classicNames.getOrDefault(a,a):name(r)));detailView.setText((r==null?"BLE 광고 정보 없음":identity(r)+"\n"+advertisement(r))+"\n"+details.getOrDefault(a,"")+"\n"+gattStatus.getOrDefault(a,""));}
  String hex(byte[] b){if(b==null)return "";StringBuilder s=new StringBuilder();for(byte x:b)s.append(String.format(Locale.US,"%02X",x&255));return s.toString();}
  String advertisement(ScanResult r){ScanRecord rec=r.getScanRecord();if(rec==null)return "광고 데이터 없음";
  StringBuilder s=new StringBuilder("connectable="+r.isConnectable()+";UUID="+rec.getServiceUuids());
