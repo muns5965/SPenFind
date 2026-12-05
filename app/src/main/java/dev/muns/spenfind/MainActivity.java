@@ -23,6 +23,10 @@ public class MainActivity extends Activity implements SensorEventListener {
  final Map<String,String> resolved=new HashMap<>(), classicNames=new HashMap<>(), details=new HashMap<>();
  final Map<String,Integer> classicRssi=new HashMap<>();
  final Set<String> excluded=new HashSet<>();
+ final Set<String> excludedVendors=new HashSet<>();
+ final Map<String,String> gattManufacturers=new HashMap<>();
+ TextView vendorSummary;
+
  boolean unknownOnly=false, receiverRegistered=false, samsungOnly=false, connectableOnly=false, hideKnown=false, groupAds=false;
  final Map<String,ArrayDeque<Integer>> history=new HashMap<>();
  final Map<String,long[]> stats=new HashMap<>();
@@ -56,7 +60,7 @@ public class MainActivity extends Activity implements SensorEventListener {
  try{tone=new ToneGenerator(AudioManager.STREAM_MUSIC,60);}catch(Exception ignored){}
  ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true);
  LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,32,24,32);scroll.addView(root);setContentView(scroll);
- add(root,"SPenFind · 정밀 검색",26); excluded.addAll(getPreferences(0).getStringSet("excluded",Collections.emptySet()));add(root,Build.MODEL+" | BLE · 자기장 · EMR 진단",15);
+ add(root,"SPenFind · 정밀 검색",26); excluded.addAll(getPreferences(0).getStringSet("excluded",Collections.emptySet()));excludedVendors.addAll(getPreferences(0).getStringSet("excludedVendors",Collections.emptySet()));add(root,Build.MODEL+" | BLE · 자기장 · EMR 진단",15);
  add(root,"BLE 목록은 S펜으로 확인된 장치가 아닙니다. 자기장 변화도 S펜 식별을 보장하지 않습니다.",14);
  status=add(root,"BLE 대기",16);
  button(root,"BLE 검색 시작 / 재검색",()->startScan());button(root,"BLE 검색 중지",()->stopScan());
@@ -67,7 +71,10 @@ public class MainActivity extends Activity implements SensorEventListener {
  button(root,"선택 장치 제외",()->{if(selected!=null){excluded.add(selected);saveExcluded();selected=null;chosen.setText("장치 제외됨");}});
  button(root,"제외 목록 초기화",()->{excluded.clear();saveExcluded();});
  check(root,"이름이 없는 장치만 표시",c->unknownOnly=c);
- check(root,"삼성 관련 광고만 표시 (S펜 확정 아님)",c->samsungOnly=c);
+ check(root,"삼성전자 제조사 ID 장치만 표시 (S펜 확정 아님)",c->samsungOnly=c);
+ vendorSummary=add(root,"제조사 목록: 검색 후 표시",15);
+ button(root,"제조사 / 서비스 업체 목록 및 제외 설정",()->vendorDialog());
+ button(root,"제조사 제외 설정 초기화",()->{excludedVendors.clear();saveVendors();lastListRefresh=0;});
  check(root,"연결 가능한 BLE 장치만 표시",c->connectableOnly=c);
  check(root,"이름으로 확인된 가전·이어폰 등 숨기기",c->hideKnown=c);
  check(root,"동일 광고 원문을 그룹으로 표시",c->groupAds=c);
@@ -105,20 +112,40 @@ public class MainActivity extends Activity implements SensorEventListener {
  boolean samsung(ScanResult r){ScanRecord rec=r.getScanRecord();return rec!=null&&rec.getManufacturerSpecificData(0x0075)!=null;}
  String identity(ScanResult r){ScanRecord rec=r.getScanRecord();if(rec==null)return "광고 없음";Set<String> labels=new LinkedHashSet<>();android.util.SparseArray<byte[]> m=rec.getManufacturerSpecificData();if(m!=null)for(int i=0;i<m.size();i++)labels.add("제조사 "+manufacturer(m.keyAt(i)));if(rec.getServiceUuids()!=null)for(ParcelUuid u:rec.getServiceUuids()){String owner=serviceOwner(u.getUuid());if(!owner.isEmpty())labels.add("서비스 "+owner);}if(rec.getServiceData()!=null)for(ParcelUuid u:rec.getServiceData().keySet()){String owner=serviceOwner(u.getUuid());if(!owner.isEmpty())labels.add("서비스 "+owner);}return (labels.isEmpty()?"업체 미확인":String.join(" / ",labels))+(r.isConnectable()?" / 연결 가능":" / 비연결 광고");}
  boolean knownOther(String n){String v=n.toLowerCase(Locale.ROOT);if(v.contains("s pen")||v.contains("spen")||v.contains("s펜"))return false;return v.contains("watch")||v.contains("buds")||v.contains("washer")||v.contains("airpurifier")||v.contains("air purifier")||v.contains("mini led")||v.contains("genie")||v.contains("headphone")||v.contains("speaker")||v.contains("galaxy tab")||v.contains("earbuds");}
- boolean visible(ScanResult r){String a=r.getDevice().getAddress(),n=name(r);return !excluded.contains(a)&&(!unknownOnly||"이름 없음".equals(n))&&(!samsungOnly||samsung(r))&&(!connectableOnly||r.isConnectable())&&(!hideKnown||!knownOther(n));}
+ Set<String> vendorKeys(String a,ScanResult r){
+ Set<String> keys=new TreeSet<>();
+ if(r!=null){ScanRecord rec=r.getScanRecord();if(rec!=null){
+ android.util.SparseArray<byte[]> m=rec.getManufacturerSpecificData();
+ if(m!=null)for(int i=0;i<m.size();i++)keys.add("M:"+String.format(Locale.US,"%04X",m.keyAt(i)));
+ if(rec.getServiceUuids()!=null)for(ParcelUuid u:rec.getServiceUuids()){String owner=serviceOwner(u.getUuid());if(!owner.isEmpty())keys.add("S:"+owner);}
+ if(rec.getServiceData()!=null)for(ParcelUuid u:rec.getServiceData().keySet()){String owner=serviceOwner(u.getUuid());if(!owner.isEmpty())keys.add("S:"+owner);}
+ }}
+ String g=gattManufacturers.get(a);if(g!=null&&!g.isEmpty())keys.add("G:"+g);
+ if(keys.isEmpty())keys.add("U");return keys;
+ }
+ String vendorLabel(String key){if(key.equals("U"))return "제조사 / 서비스 업체 미확인";if(key.startsWith("M:"))return "제조사 ID: "+manufacturer(Integer.parseInt(key.substring(2),16))+" (0x"+key.substring(2)+")";if(key.startsWith("S:"))return "서비스 등록 업체: "+key.substring(2);return "GATT 제조사: "+key.substring(2);}
+ boolean vendorExcluded(String a,ScanResult r){for(String key:vendorKeys(a,r))if(excludedVendors.contains(key))return true;return false;}
+ Map<String,Integer> vendorCounts(){Map<String,Integer> result=new TreeMap<>();Set<String> addresses=new HashSet<>(seen.keySet());addresses.addAll(classicNames.keySet());for(String a:addresses)for(String key:vendorKeys(a,seen.get(a)))result.put(key,result.getOrDefault(key,0)+1);for(String k:excludedVendors)result.putIfAbsent(k,0);return result;}
+ void saveVendors(){getPreferences(0).edit().putStringSet("excludedVendors",new HashSet<>(excludedVendors)).apply();write("vendor_filter","",excludedVendors.size(),String.join(";",excludedVendors));if(selected!=null&&vendorExcluded(selected,seen.get(selected))){selected=null;chosen.setText("선택 장치가 제조사 필터로 제외됨");detailView.setText("장치 정보: 선택 후 조회");}lastListRefresh=0;}
+ void vendorDialog(){Map<String,Integer> counts=vendorCounts();if(counts.isEmpty()){new AlertDialog.Builder(this).setMessage("먼저 블루투스를 검색하세요.").setPositiveButton("확인",null).show();return;}
+ ArrayList<String> keys=new ArrayList<>(counts.keySet());String[] labels=new String[keys.size()];boolean[] checked=new boolean[keys.size()];Set<String> pending=new HashSet<>(excludedVendors);
+ for(int i=0;i<keys.size();i++){String k=keys.get(i);labels[i]=vendorLabel(k)+" · "+counts.get(k)+"개 주소";checked[i]=pending.contains(k);}
+ new AlertDialog.Builder(this).setTitle("제조사 / 서비스 업체 제외 (체크하면 숨김)").setMultiChoiceItems(labels,checked,(d,i,b)->{if(b)pending.add(keys.get(i));else pending.remove(keys.get(i));}).setNegativeButton("취소",null).setPositiveButton("적용",(d,w)->{excludedVendors.clear();excludedVendors.addAll(pending);saveVendors();}).show();}
+ boolean visible(ScanResult r){String a=r.getDevice().getAddress(),n=name(r);return !excluded.contains(a)&&!vendorExcluded(a,r)&&(!unknownOnly||"이름 없음".equals(n))&&(!samsungOnly||samsung(r))&&(!connectableOnly||r.isConnectable())&&(!hideKnown||!knownOther(n));}
  String fingerprint(ScanResult r){ScanRecord rec=r.getScanRecord();return rec==null?"":hex(rec.getBytes());}
  void refresh(){long now=SystemClock.elapsedRealtime();if(now-lastListRefresh>=2000){lastListRefresh=now;
  ArrayList<ScanResult> list=new ArrayList<>(seen.values());list.sort((a,b)->Integer.compare(b.getRssi(),a.getRssi()));
- devices.setText("BLE "+list.size()+"개 / 일반 검색 "+classicNames.size()+"개 / 제외 "+excluded.size()+"개");
+ devices.setText("BLE "+list.size()+"개 / 일반 검색 "+classicNames.size()+"개 / 개별 제외 "+excluded.size()+"개");
+ Map<String,Integer> counts=vendorCounts();StringBuilder vs=new StringBuilder("제조사 / 서비스 업체 목록 (주소 수, 중복 가능)");for(Map.Entry<String,Integer> e:counts.entrySet())vs.append("\n").append(excludedVendors.contains(e.getKey())?"[제외] ":"").append(vendorLabel(e.getKey())).append(" · ").append(e.getValue()).append("개");vendorSummary.setText(vs.toString());
  rows.removeAllViews();int count=0;Set<String> used=new HashSet<>();
  for(ScanResult r:list){if(!visible(r))continue;String a=r.getDevice().getAddress(),n=name(r),fp=fingerprint(r);if(groupAds&&!fp.isEmpty()&&!used.add(fp))continue;if(count++>=100)break;
  long age=(now-last.get(a))/1000;ArrayList<String> matches=new ArrayList<>();if(groupAds&&!fp.isEmpty())for(ScanResult other:list)if(visible(other)&&fp.equals(fingerprint(other)))matches.add(other.getDevice().getAddress());
  long[] st=stats.get(a);String stat=st==null?"":String.format(Locale.US," / 평균 %.1f / 최대 %d",(double)st[1]/st[0],st[2]);
  button(rows,n+" | "+r.getRssi()+" dBm | "+age+"초 전"+stat+"\n"+identity(r)+"\n"+a+(matches.size()>1?" / 동일 광고 "+matches.size()+"주소":""),()->{if(matches.size()>1)new AlertDialog.Builder(this).setTitle("동일 광고 주소 (동일 기기 보장 없음)").setItems(matches.toArray(new String[0]),(d,i)->select(matches.get(i))).show();else select(a);});}
- for(String a:classicNames.keySet()){if(seen.containsKey(a)||excluded.contains(a)||samsungOnly||connectableOnly)continue;String n=classicNames.get(a);if((unknownOnly&&!"이름 없음".equals(n))||(hideKnown&&knownOther(n)))continue;
+ for(String a:classicNames.keySet()){if(seen.containsKey(a)||excluded.contains(a)||vendorExcluded(a,null)||samsungOnly||connectableOnly)continue;String n=classicNames.get(a);if((unknownOnly&&!"이름 없음".equals(n))||(hideKnown&&knownOther(n)))continue;
  button(rows,n+" | 일반 검색 "+(classicRssi.containsKey(a)?classicRssi.get(a)+" dBm":"RSSI 없음")+"\n"+a,()->select(a));}
  }
- int strength=0;if(selected!=null){ScanResult r=seen.get(selected);if(r!=null&&now-last.get(selected)<10000){chosen.setText("선택: "+name(r)+" / "+r.getRssi()+" dBm");strength=Math.max(0,Math.min(100,(r.getRssi()+100)*2));}else chosen.setText("선택: "+resolved.getOrDefault(selected,selected)+" / 최근 BLE 신호 없음");}
+ int strength=0;if(selected!=null){ScanResult r=seen.get(selected);if(r!=null&&!vendorExcluded(selected,r)&&now-last.get(selected)<10000){chosen.setText("선택: "+name(r)+" / "+r.getRssi()+" dBm");strength=Math.max(0,Math.min(100,(r.getRssi()+100)*2));}else chosen.setText("선택: "+resolved.getOrDefault(selected,selected)+" / 최근 BLE 신호 없음");}
  long[] st=stats.get(selected);statsView.setText(st==null?"선택 장치 BLE 측정 없음":String.format(Locale.US,"RSSI 평균 %.1f dBm / 최대 %d dBm / %d회 (이번 검색)",(double)st[1]/st[0],st[2],st[0]));graph.invalidate();
  if(!Float.isNaN(field)){magnetic.setText(String.format(Locale.US,"자기장 %.2f µT\n기준 대비 %+.2f µT",field,delta));if(selected==null)strength=(int)Math.min(100,Math.abs(delta)*5);}
  if(now-hoverAt<600)strength=100;if(strength>8)feedback(strength);}
@@ -146,7 +173,7 @@ public class MainActivity extends Activity implements SensorEventListener {
  details.put(a,"서비스: "+info);write("gatt_services",a,0,info.toString());
  for(int id:new int[]{0x2A00,0x2A29,0x2A24,0x2A27,0x2A01,0x2A19})for(BluetoothGattService svc:g.getServices()){BluetoothGattCharacteristic ch=svc.getCharacteristic(uuid(id));if(ch!=null&&(ch.getProperties()&BluetoothGattCharacteristic.PROPERTY_READ)!=0)reads.add(ch);}
  nextRead(g);});}
- @Override public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic ch,byte[] value,int code){byte[] copy=value.clone();h.post(()->{if(g!=activeGatt)return;String a=g.getDevice().getAddress();if(code==BluetoothGatt.GATT_SUCCESS){String v=(ch.getUuid().equals(uuid(0x2A01))||ch.getUuid().equals(uuid(0x2A19)))?hex(copy):new String(copy,java.nio.charset.StandardCharsets.UTF_8).trim();if(ch.getUuid().equals(uuid(0x2A00))&&!v.isEmpty())resolved.put(a,v);details.put(a,details.getOrDefault(a,"")+"\n"+ch.getUuid()+": "+v);write("gatt_read",a,0,ch.getUuid()+":"+v);}else write("gatt_error",a,code,ch.getUuid().toString());nextRead(g);});}
+ @Override public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic ch,byte[] value,int code){byte[] copy=value.clone();h.post(()->{if(g!=activeGatt)return;String a=g.getDevice().getAddress();if(code==BluetoothGatt.GATT_SUCCESS){String v=(ch.getUuid().equals(uuid(0x2A01))||ch.getUuid().equals(uuid(0x2A19)))?hex(copy):new String(copy,java.nio.charset.StandardCharsets.UTF_8).trim();if(ch.getUuid().equals(uuid(0x2A00))&&!v.isEmpty())resolved.put(a,v);if(ch.getUuid().equals(uuid(0x2A29))&&!v.isEmpty())gattManufacturers.put(a,v);details.put(a,details.getOrDefault(a,"")+"\n"+ch.getUuid()+": "+v);write("gatt_read",a,0,ch.getUuid()+":"+v);}else write("gatt_error",a,code,ch.getUuid().toString());nextRead(g);});}
  @Override public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic ch,int code){if(Build.VERSION.SDK_INT<33){byte[] v=ch.getValue();onCharacteristicRead(g,ch,v==null?new byte[0]:v,code);}}
  };
  void nextRead(BluetoothGatt g){while(!reads.isEmpty()){BluetoothGattCharacteristic c=reads.remove();try{if(g.readCharacteristic(c))return;}catch(Exception ignored){}}String a=g.getDevice().getAddress();reportGatt(a,"GATT 조회 완료 (공개 정보만)");if(a.equals(selected))select(a);closeGatt();}
