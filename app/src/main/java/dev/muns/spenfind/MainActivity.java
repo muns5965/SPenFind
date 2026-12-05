@@ -81,7 +81,7 @@ public class MainActivity extends Activity implements SensorEventListener {
  }}
 
  BluetoothGatt activeGatt; final ArrayDeque<BluetoothGattCharacteristic> reads=new ArrayDeque<>();
- TextView detailView,radarInfo; long lastListRefresh=0;
+ TextView detailView,radarInfo,radarScanStatus; Button radarStart,radarStop; long scanAt=0; long lastListRefresh=0;
  final BroadcastReceiver discoveryReceiver=new BroadcastReceiver(){public void onReceive(Context c,Intent i){
  String action=i.getAction();
  if(BluetoothAdapter.ACTION_DISCOVERY_FINISHED.equals(action)){status.setText("일반 블루투스 검색 완료");return;}
@@ -111,6 +111,10 @@ public class MainActivity extends Activity implements SensorEventListener {
  button(root,"등록 S펜 BLE 검색",()->{if(target.isEmpty()){targetInput.setError("주소를 먼저 등록하세요");return;}select(target);targetOnly=true;targetFilter.setChecked(true);startScan();});
  button(root,"등록 S펜 직접 연결 / RSSI 반복 측정",()->startTarget());button(root,"직접 연결 및 재시도 중지",()->stopTarget());
  targetFilter=new CheckBox(this);targetFilter.setText("등록 주소만 표시");targetFilter.setOnCheckedChangeListener((v,checked)->{targetOnly=checked;lastListRefresh=0;});root.addView(targetFilter);
+ radarScanStatus=add(root,"BLE 검색 전",16);
+ LinearLayout radarControls=new LinearLayout(this);radarControls.setOrientation(LinearLayout.HORIZONTAL);root.addView(radarControls);
+ radarStart=new Button(this);radarStart.setText("BLE 검색 시작");radarStart.setOnClickListener(v->startScan());radarControls.addView(radarStart,new LinearLayout.LayoutParams(0,-2,1));
+ radarStop=new Button(this);radarStop.setText("검색 중지");radarStop.setEnabled(false);radarStop.setOnClickListener(v->stopScan());radarControls.addView(radarStop,new LinearLayout.LayoutParams(0,-2,1));
  radar=new Radar();root.addView(radar,new LinearLayout.LayoutParams(-1,(int)(340*getResources().getDisplayMetrics().density)));
  add(root,"◆ 큰 청색 테두리 마름모: 등록 S펜 (주소 일치) / 분홍 이중 원: 와콤 또는 등록 S펜과 주소 앞부분이 같은 장치 (S펜 후보) / 원: 삼성 / 삼각형: 기타 업체 / 사각형: 미확인. 등록 S펜은 다른 장치와 겹쳐도 앞에 표시합니다. 중심에 가까울수록 신호가 강합니다. 실제 위치나 방향은 아닙니다.",13);
  add(root,"레이더 선택 장치",20);
@@ -120,7 +124,6 @@ public class MainActivity extends Activity implements SensorEventListener {
  button(root,"선택 장치 이름 / 제조사 직접 조회 (GATT)",()->querySelected());
  button(root,"선택 장치 제외",()->{if(selected!=null&&!isTarget(selected)){excluded.add(selected);saveExcluded();selected=null;chosen.setText("장치 제외됨");}});
  detailView=add(root,"장치 정보: 선택 후 조회",14);
- button(root,"BLE 검색 시작 / 재검색",()->startScan());button(root,"BLE 검색 중지",()->stopScan());
  button(root,"기존 연결 / 페어링 장치 조회",()->showPaired());paired=add(root,"",14);
  button(root,"일반 블루투스 검색 (이어폰 방식)",()->classicScan());
  button(root,"제외 목록 초기화",()->{excluded.clear();saveExcluded();});
@@ -154,7 +157,7 @@ public class MainActivity extends Activity implements SensorEventListener {
  boolean allowed(){return checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)==PackageManager.PERMISSION_GRANTED&&checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED;}
  void request(){requestPermissions(new String[]{Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_CONNECT,Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION},1);}
  @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==1&&allowed())startScan();}
- void startScan(){if(!allowed()){request();return;}try{if(adapter==null||!adapter.isEnabled()){status.setText("블루투스를 켜세요");return;}stopScan();if(adapter.isDiscovering())adapter.cancelDiscovery();seen.clear();last.clear();history.keySet().removeIf(a->!isTarget(a));stats.keySet().removeIf(a->!isTarget(a));smooth.keySet().removeIf(a->!isTarget(a));timed.keySet().removeIf(a->!isTarget(a));scanner=adapter.getBluetoothLeScanner();if(scanner==null){status.setText("BLE 스캐너 없음");return;}scanner.startScan(null,new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),cb);scanning=true;scanStarted=true;scanState="검색 중";status.setText("BLE 검색 중");}catch(Exception e){status.setText("BLE 오류: "+e.getMessage());}}
+ void startScan(){if(!allowed()){request();return;}try{if(adapter==null||!adapter.isEnabled()){scanState="블루투스를 켜세요";status.setText("블루투스를 켜세요");return;}stopScan();if(adapter.isDiscovering())adapter.cancelDiscovery();seen.clear();last.clear();history.keySet().removeIf(a->!isTarget(a));stats.keySet().removeIf(a->!isTarget(a));smooth.keySet().removeIf(a->!isTarget(a));timed.keySet().removeIf(a->!isTarget(a));scanner=adapter.getBluetoothLeScanner();if(scanner==null){scanState="BLE 스캐너 없음";status.setText("BLE 스캐너 없음");return;}scanner.startScan(null,new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),cb);scanning=true;scanAt=SystemClock.elapsedRealtime();scanStarted=true;scanState="검색 중";lastListRefresh=0;status.setText("BLE 검색 중");}catch(Exception e){scanning=false;scanState="검색 오류: "+e.getMessage();status.setText("BLE 오류: "+e.getMessage());}}
  void stopScan(){if(scanning&&scanner!=null){try{scanner.stopScan(cb);}catch(Exception ignored){}}scanning=false;scanState=scanStarted?"검색 중지":"검색 전";if(status!=null)status.setText("BLE 검색 중지");}
  final ScanCallback cb=new ScanCallback(){@Override public void onScanResult(int t,ScanResult r){runOnUiThread(()->{String a=r.getDevice().getAddress();seen.put(a,r);last.put(a,SystemClock.elapsedRealtime());recordRssi(a,r.getRssi());targetSample(a,r.getRssi(),"광고");write("ble",a,r.getRssi(),name(r)+";"+advertisement(r));});}@Override public void onScanFailed(int e){runOnUiThread(()->{scanning=false;scanState="검색 실패 코드 "+e;status.setText("BLE 검색 실패: "+e);});}};
  String name(ScanResult r){String known=resolved.get(r.getDevice().getAddress());if(known!=null)return known;String n=r.getScanRecord()==null?null:r.getScanRecord().getDeviceName();if(n==null)try{n=r.getDevice().getName();}catch(Exception ignored){}return n==null?"이름 없음":n;}
@@ -188,7 +191,7 @@ public class MainActivity extends Activity implements SensorEventListener {
  boolean visible(ScanResult r){String a=r.getDevice().getAddress(),n=name(r);return isTarget(a)||(!targetOnly&&(!ouiOnly||wacom(a,r)||samePrefix(a,r))&&!excluded.contains(a)&&!vendorExcluded(a,r)&&(!unknownOnly||"이름 없음".equals(n))&&(!samsungOnly||samsung(r))&&(!connectableOnly||r.isConnectable())&&(!hideKnown||!knownOther(n)));}
  String fingerprint(ScanResult r){ScanRecord rec=r.getScanRecord();return rec==null?"":hex(rec.getBytes());}
  String signalStatus(String a,long now){long t=last.getOrDefault(a,0L);if(isTarget(a))t=Math.max(t,targetSignalAt);if(t>0){long age=(now-t)/1000;return (age>=10?"이전 신호":"최근 신호")+" "+age+"초 전 / "+Math.round(smooth.getOrDefault(a,0.0))+" dBm";}if(classicRssi.containsKey(a))return "일반 검색 "+classicRssi.get(a)+" dBm ("+(now-classicAt.getOrDefault(a,now))/1000+"초 전) · BLE 미측정";if(isTarget(a)&&targetConnected)return "GATT 연결됨 · "+(rssiPending?"RSSI 응답 대기":targetState);if(isTarget(a)&&retryTarget)return "BLE RSSI 미수신 · "+targetState;if(scanning)return "BLE 검색 중 · 아직 신호 미수신";return "BLE 미측정 · "+scanState;}
- void refresh(){long now=SystemClock.elapsedRealtime();if(now-lastListRefresh>=2000){lastListRefresh=now;
+ void refresh(){long now=SystemClock.elapsedRealtime();if(radarScanStatus!=null){radarScanStatus.setText("BLE: "+scanState+" · 발견 "+seen.size()+"개"+(scanning?" · "+(now-scanAt)/1000+"초":""));radarStart.setText(scanning?"BLE 재검색":"BLE 검색 시작");radarStop.setEnabled(scanning);}if(now-lastListRefresh>=2000){lastListRefresh=now;
  ArrayList<ScanResult> list=new ArrayList<>(seen.values());list.sort((a,b)->Integer.compare(b.getRssi(),a.getRssi()));
  devices.setText("BLE "+list.size()+"개 / 일반 검색 "+classicNames.size()+"개 / 개별 제외 "+excluded.size()+"개");
  Map<String,Integer> counts=vendorCounts();StringBuilder vs=new StringBuilder("제조사 / 서비스 업체 목록 (주소 수, 중복 가능)");for(Map.Entry<String,Integer> e:counts.entrySet())vs.append("\n").append(excludedVendors.contains(e.getKey())?"[제외] ":"").append(vendorLabel(e.getKey())).append(" · ").append(e.getValue()).append("개");vendorSummary.setText(vs.toString());
