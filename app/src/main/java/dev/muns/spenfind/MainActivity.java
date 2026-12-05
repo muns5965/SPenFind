@@ -105,7 +105,7 @@ public class MainActivity extends Activity implements SensorEventListener {
  targetStatus=add(root,"등록 S펜: 대기",16);
  button(root,"등록 S펜 BLE 검색",()->{if(target.isEmpty()){targetInput.setError("주소를 먼저 등록하세요");return;}selected=target;targetOnly=true;targetFilter.setChecked(true);startScan();});
  button(root,"등록 S펜 직접 연결 / RSSI 반복 측정",()->startTarget());button(root,"직접 연결 및 재시도 중지",()->stopTarget());
- targetFilter=new CheckBox(this);targetFilter.setText("등록 주소만 표시");targetFilter.setOnCheckedChangeListener((v,b)->{targetOnly=b;lastListRefresh=0;});root.addView(targetFilter);
+ targetFilter=new CheckBox(this);targetFilter.setText("등록 주소만 표시");targetFilter.setOnCheckedChangeListener((v,checked)->{targetOnly=checked;lastListRefresh=0;});root.addView(targetFilter);
  radar=new Radar();root.addView(radar,new LinearLayout.LayoutParams(-1,(int)(340*getResources().getDisplayMetrics().density)));
  add(root,"원: 삼성 / 삼각형: 기타 업체 / 사각형: 미확인 / 청색 테두리: 등록 주소. 색상과 반경은 신호 강도이며 방향이나 거리가 아닙니다.",13);
  button(root,"BLE 검색 시작 / 재검색",()->startScan());button(root,"BLE 검색 중지",()->stopScan());
