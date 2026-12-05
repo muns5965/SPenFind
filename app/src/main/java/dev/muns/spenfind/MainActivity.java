@@ -129,10 +129,10 @@ public class MainActivity extends Activity implements SensorEventListener {
  vendorSummary=add(root,"제조사 목록: 검색 후 표시",15);
  button(root,"제조사 / 서비스 업체 목록 및 제외 설정",()->vendorDialog());
  button(root,"제조사 제외 설정 초기화",()->{excludedVendors.clear();saveVendors();lastListRefresh=0;});
- check(root,"Wacom / 등록 주소 OUI 후보만 표시",c->{ouiOnly=c;lastListRefresh=0;});
- check(root,"연결 가능한 BLE 장치만 표시",c->connectableOnly=c);
- check(root,"이름으로 확인된 가전·이어폰 등 숨기기",c->hideKnown=c);
- check(root,"동일 광고 원문을 그룹으로 표시",c->groupAds=c);
+ check(root,"S펜과 유사한 MAC 주소의 장치만 표시",c->{ouiOnly=c;lastListRefresh=0;});
+ check(root,"블루투스 연결이 가능한 장치만 표시",c->connectableOnly=c);
+ check(root,"이어폰·가전 등 확인된 다른 기기 숨기기",c->hideKnown=c);
+ check(root,"동일한 신호 데이터를 가진 장치 묶어 표시",c->groupAds=c);
  button(root,"S펜 후보 탐색 모드",()->{unknownOnly=true;samsungOnly=false;hideKnown=true;connectableOnly=false;groupAds=true;lastListRefresh=0;status.setText("후보 모드: 미확인 장치 중심 (S펜 판정 아님)");syncFilters();});
  devices=add(root,"검색된 장치를 눌러 선택",14);
  rows=new LinearLayout(this);rows.setOrientation(1);root.addView(rows);
