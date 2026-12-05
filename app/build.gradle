@@ -1,5 +1,11 @@
 plugins { id 'com.android.application' }
-android { namespace 'dev.muns.spenfind'; compileSdk 35
- defaultConfig { applicationId 'dev.muns.spenfind'; minSdk 31; targetSdk 35; versionCode 1; versionName '0.0.1' }
+def keystorePath = System.getenv("KEYSTORE_FILE")
+def buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1") as Integer
+android {
+ namespace 'dev.muns.spenfind'
+ compileSdk 34
+ defaultConfig { applicationId 'dev.muns.spenfind'; minSdk 31; targetSdk 34; versionCode buildNumber; versionName "0.0." + buildNumber }
+ signingConfigs { if (keystorePath) { fixed { storeFile file(keystorePath); storePassword System.getenv("KEYSTORE_PASSWORD"); keyAlias "key"; keyPassword System.getenv("KEYSTORE_PASSWORD") } } }
+ buildTypes { release { minifyEnabled false; signingConfig keystorePath ? signingConfigs.fixed : signingConfigs.debug } }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
