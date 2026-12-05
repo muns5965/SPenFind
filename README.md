@@ -1,2 +1,2 @@
 # SPenFind
-Android S Pen proximity diagnostics: BLE RSSI, magnetic field and stylus hover. No GPS or network tracking. Magnetic anomalies are not proof of a pen; BLE may be unavailable after discharge. Test on S23 Ultra and S26 Ultra.
+Diagnostic APK for nearby lost S Pen. BLE devices are not automatically identified as S Pen. Magnetic field anomalies are nonspecific; EMR only works immediately near the screen. Foreground only. CSV exported locally. Debug signatures may differ between CI runs. Test S26 pen at 0.5, 1, 3, 5, 10, 20, 50 cm, then scan for lost S23 pen. No GPS tracking.
